@@ -1,0 +1,42 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: spotify-community-updates
+  namespace: spotify-community-updates
+  labels:
+    app: spotify-community-updates
+spec:
+  groups:
+    - name: spotify-community-updates
+      rules:
+        - alert: SpotifyCommunityUpdatesHandlerErrorsHigh
+          expr: |
+            sum(rate(bot_updates_total{namespace="spotify-community-updates", outcome="error"}[15m]))
+              / sum(rate(bot_updates_total{namespace="spotify-community-updates"}[15m])) > 0.2
+            and sum(increase(bot_updates_total{namespace="spotify-community-updates"}[15m])) >= 5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "spotify-community-updates: багато помилок в обробниках"
+            description: "Понад 20% апдейтів бота завершуються помилкою за останні 15 хвилин."
+        - alert: SpotifyCommunityUpdatesBroadcastSendFailuresHigh
+          expr: |
+            sum(increase(broadcast_messages_total{namespace="spotify-community-updates", outcome="error"}[1h]))
+              / sum(increase(broadcast_messages_total{namespace="spotify-community-updates"}[1h])) > 0.2
+            and sum(increase(broadcast_messages_total{namespace="spotify-community-updates"}[1h])) >= 5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "spotify-community-updates: багато невдалих відправок розсилки"
+            description: "Понад 20% повідомлень останньої розсилки не вдалося надіслати (блокування користувачами або ліміти Telegram)."
+        - alert: SpotifyCommunityUpdatesNoBroadcast
+          expr: |
+            sum(increase(broadcasts_total{namespace="spotify-community-updates", outcome="ok"}[36h])) == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "spotify-community-updates: немає розсилки 36 годин"
+            description: "Бот не отримував успішного /broadcast понад 36 годин, щоденний скрапер не доходить до бота."

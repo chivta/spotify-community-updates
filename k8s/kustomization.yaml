@@ -6,4 +6,7 @@ namespace: spotify-community-updates
 resources:
   - postgres/statefulset.yaml
   - bot/deployment.yaml
+  - bot/service-monitor.yaml
   - scraper/cronjob.yaml
+  - monitoring/prometheusrule.yaml
+  - monitoring/dashboard.yaml
