@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/tern/v2/migrate"
 	tele "gopkg.in/telebot.v4"
 
+	"github.com/chivta/spotify-community-updates/internal/metrics"
 	"github.com/chivta/spotify-community-updates/internal/migrations"
 )
 
@@ -41,10 +43,10 @@ func main() {
 		_, err := conn.Exec(ctx, `INSERT INTO users (id) VALUES ($1) ON CONFLICT DO NOTHING`, c.Sender().ID)
 		if err != nil {
 			log.Printf("Failed to register user %d: %v", c.Sender().ID, err)
-			return c.Send("Something went wrong.")
+			return errors.Join(err, c.Send("Something went wrong."))
 		}
 		return c.Send("Hello, I'm a bot that will send you updates about Spotify Community.")
-	})
+	}, observe("start"))
 
 	go b.Start()
 
@@ -56,11 +58,13 @@ func main() {
 		var updates []Post
 		err := json.NewDecoder(r.Body).Decode(&updates)
 		if err != nil {
+			metrics.ObserveBroadcast(err)
 			log.Printf("Failed to decode request body: %v", err)
 			http.Error(w, "Invalid request body", http.StatusBadRequest)
 			return
 		}
 		err = BroadcastCommunityUpdate(conn, updates, b)
+		metrics.ObserveBroadcast(err)
 		if err != nil {
 			log.Printf("Failed to broadcast update: %v", err)
 			http.Error(w, "Failed to broadcast update", http.StatusInternalServerError)
@@ -69,6 +73,8 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("Update broadcasted successfully"))
 	})
+
+	http.Handle("/metrics", metrics.Handler())
 
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -106,13 +112,27 @@ func BroadcastCommunityUpdate(conn *pgx.Conn, update []Post, b *tele.Bot) error 
 			postMessage := fmt.Sprintf(
 				"%s\n%s\n%s\nhttps://developer.spotify.com/community",
 				post.Title, post.Summary, post.Date)
-			if _, err := b.Send(recipient, postMessage); err != nil {
+			_, err := b.Send(recipient, postMessage)
+			metrics.ObserveBroadcastMessage(err)
+			if err != nil {
 				log.Printf("Failed to send update to user %d: %v", userID, err)
 			}
 		}
 	}
 
 	return rows.Err()
+}
+
+func observe(handler string) tele.MiddlewareFunc {
+	return func(next tele.HandlerFunc) tele.HandlerFunc {
+		return func(c tele.Context) error {
+			start := time.Now()
+			err := next(c)
+			metrics.ObserveUpdate(handler, start, err)
+
+			return err
+		}
+	}
 }
 
 func RunMigrations(ctx context.Context, conn *pgx.Conn) error {
